@@ -48,6 +48,11 @@ interface DashboardData {
     id: string;
     status: string;
     score: number;
+    correctAnswers: number;
+    maximumMarks: number;
+    percentage: number;
+    quizId: string;
+    startedAt: string;
     totalQuestions: number;
     completedAt: string | null;
     quiz: { title: string };
@@ -284,7 +289,7 @@ export default function DashboardPage() {
                 {recentAttempts.map((attempt) => (
                   <div
                     key={attempt.id}
-                    className="flex items-center justify-between rounded-xl border p-3"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3"
                   >
                     <div className="flex flex-col gap-0.5">
                       <span className="text-sm font-medium text-foreground">
@@ -292,7 +297,7 @@ export default function DashboardPage() {
                       </span>
                       <span className="text-xs text-muted-foreground">
                         <ClockIcon className="mr-1 inline-block size-3" />
-                        {new Date(attempt.completedAt || Date.now()).toLocaleDateString(
+                        {new Date(attempt.completedAt || attempt.startedAt).toLocaleDateString(
                           undefined,
                           {
                             month: 'short',
@@ -304,9 +309,10 @@ export default function DashboardPage() {
                     </div>
                     <div>
                       {attempt.status === 'COMPLETED' ? (
-                        <span className="rounded-lg bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">
-                          {attempt.score}/{attempt.totalQuestions} ({Math.round((attempt.score / attempt.totalQuestions) * 100)}%)
-                        </span>
+                        <Link href={`/quizzes/${attempt.quizId}/attempts/${attempt.id}`} className="flex flex-col rounded-lg bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary hover:underline">
+                          <span>{attempt.score} / {attempt.maximumMarks} marks ({Number(attempt.percentage.toFixed(2))}%)</span>
+                          <span>{attempt.correctAnswers} of {attempt.totalQuestions} correct · Review</span>
+                        </Link>
                       ) : (
                         <span className="rounded-lg bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
                           {attempt.status === 'IN_PROGRESS'

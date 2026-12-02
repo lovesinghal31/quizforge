@@ -1,85 +1,63 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/auth-server';
+import { gradeAttempt, isExpired, snapshotQuestions, summarizeResult } from '@/lib/quiz-attempt';
+import { submitQuizSchema } from '@/lib/validations/attempt';
 
-
-interface RouteContext {
-  params: Promise<{ id: string }>;
-}
-
-/**
- * POST /api/quizzes/[id]/submit
- * Evaluates submitted answers authoritatively against database answer keys
- * and records the attempt in PostgreSQL.
- */
-export async function POST(request: NextRequest, { params }: RouteContext) {
+export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const session = await getSession(request.headers);
     if (!session?.user) {
-      return NextResponse.json(
-        { error: 'You must be signed in to submit a quiz.' },
-        { status: 401 }
-      );
+      return NextResponse.json({ error: 'Sign in to submit this quiz.' }, { status: 401 });
     }
 
+    const now = new Date();
     const { id: quizId } = await params;
-    const body = await request.json();
-    const answers: Record<string, string> = body.answers || {};
+    const payload = submitQuizSchema.safeParse(await request.json().catch(() => null));
+    if (!payload.success) return NextResponse.json({ error: 'Invalid quiz submission.' }, { status: 400 });
+    const { attemptId, answers } = payload.data;
+    const where = { id: attemptId, quizId, userId: session.user.id };
 
-    // 1. Fetch questions and options with authoritative answer keys from PostgreSQL
-    const quiz = await prisma.quiz.findUnique({
-      where: { id: quizId },
-      include: {
-        questions: {
-          include: {
-            options: true,
-          },
-        },
-      },
-    });
+    return await prisma.$transaction(async (tx) => {
+      const attempt = await tx.quizAttempt.findFirst({ where });
+      if (!attempt) return NextResponse.json({ error: 'Attempt not found.' }, { status: 404 });
 
-    if (!quiz) {
-      return NextResponse.json({ error: 'Quiz not found.' }, { status: 404 });
-    }
-
-    // 2. Authoritative server-side score calculation
-    let score = 0;
-    for (const question of quiz.questions) {
-      const selectedOptionId = answers[question.id];
-      const correctOption = question.options.find((opt) => opt.isCorrect);
-      if (correctOption && correctOption.id === selectedOptionId) {
-        score += 1;
+      async function completedResult() {
+        const saved = await tx.quizAttempt.findFirstOrThrow({ where, include: { answers: true } });
+        return saved.status === 'COMPLETED'
+          ? NextResponse.json({ success: true, result: summarizeResult(saved) })
+          : NextResponse.json({ error: 'This attempt has ended.' }, { status: 409 });
       }
-    }
 
-    const totalQuestions = quiz.questions.length;
-    const percentage = totalQuestions > 0 ? Math.round((score / totalQuestions) * 100) : 0;
+      if (attempt.status !== 'IN_PROGRESS') return completedResult();
+      const active = { ...where, status: 'IN_PROGRESS' as const };
+      if (!attempt.expiresAt || isExpired(attempt.expiresAt, now)) {
+        await tx.quizAttempt.updateMany({ where: active, data: { status: 'EXPIRED' } });
+        return completedResult();
+      }
 
-    // 3. Save attempt record in PostgreSQL
-    await prisma.quizAttempt.create({
-      data: {
-        userId: session.user.id,
-        quizId,
-        status: 'COMPLETED',
-        score,
-        totalQuestions,
-        completedAt: new Date(),
-      },
-    });
-
-    return NextResponse.json({
-      success: true,
-      result: {
-        score,
-        totalQuestions,
-        percentage,
-      },
+      const grade = gradeAttempt(snapshotQuestions(attempt.snapshot), answers);
+      if (!grade) return NextResponse.json({ error: 'An answer does not belong to this attempt.' }, { status: 400 });
+      const completedAt = now > attempt.expiresAt ? attempt.expiresAt : now;
+      const updated = await tx.quizAttempt.updateMany({
+        where: active,
+        data: {
+          finalScore: grade.finalScore,
+          score: grade.correctAnswers,
+          status: 'COMPLETED',
+          completedAt,
+          durationSeconds: Math.max(0, Math.floor((completedAt.getTime() - attempt.startedAt.getTime()) / 1000)),
+        },
+      });
+      if (updated.count) {
+        await tx.attemptAnswer.createMany({
+          data: grade.answers.map((answer) => ({ ...answer, attemptId })),
+        });
+      }
+      return completedResult();
     });
   } catch (error) {
-    console.error('POST /api/quizzes/[id]/submit error:', error);
-    return NextResponse.json(
-      { error: 'Failed to submit quiz attempt.' },
-      { status: 500 }
-    );
+    console.error('Submit quiz error:', error);
+    return NextResponse.json({ error: 'Failed to submit quiz attempt.' }, { status: 500 });
   }
 }

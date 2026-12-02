@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { unstable_rethrow } from 'next/navigation';
 import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/auth-server';
+import { maximumMarks, quizQuestionWrites } from '@/lib/quiz-marking';
 import { quizFormSchema } from '@/lib/validations/quiz';
 
 
@@ -66,6 +67,8 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
         difficulty: true,
         timeLimitSeconds: true,
         isPublished: true,
+        creatorId: true,
+        markingMode: true,
         creator: {
           select: {
             id: true,
@@ -77,6 +80,8 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
           select: {
             id: true,
             text: true,
+            positiveMarks: true,
+            negativeMarks: true,
             options: {
               orderBy: { position: 'asc' },
               select: {
@@ -94,11 +99,11 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
       },
     });
 
-    if (!quiz) {
+    if (!quiz || (!quiz.isPublished && (await getSession(request.headers))?.user.id !== quiz.creatorId)) {
       return NextResponse.json({ error: 'Quiz not found.' }, { status: 404 });
     }
 
-    return NextResponse.json({ quiz });
+    return NextResponse.json({ quiz: { ...quiz, maximumMarks: maximumMarks(quiz.questions).toString() } });
   } catch (error) {
     unstable_rethrow(error);
     console.error('GET /api/quizzes/[id] error:', error);
@@ -141,7 +146,7 @@ export async function PUT(request: NextRequest, { params }: RouteContext) {
       );
     }
 
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
     const validation = quizFormSchema.safeParse(body);
     if (!validation.success) {
       return NextResponse.json(
@@ -150,10 +155,15 @@ export async function PUT(request: NextRequest, { params }: RouteContext) {
       );
     }
 
-    const { title, description, category, difficulty, timeLimitMinutes, questions } = validation.data;
+    const { title, description, category, difficulty, timeLimitMinutes, markingMode } = validation.data;
 
     await prisma.$transaction(async (tx) => {
-      // Delete existing questions (options cascade delete)
+      // Lock the quiz row before reading or replacing its questions.
+      await tx.quiz.update({ where: { id }, data: { title } });
+      const existingQuestions = await tx.question.findMany({
+        where: { quizId: id },
+        include: { options: { orderBy: { position: 'asc' } } },
+      });
       await tx.question.deleteMany({
         where: { quizId: id },
       });
@@ -167,18 +177,9 @@ export async function PUT(request: NextRequest, { params }: RouteContext) {
           category,
           difficulty,
           timeLimitSeconds: timeLimitMinutes * 60,
+          markingMode,
           questions: {
-            create: questions.map((q, qIndex) => ({
-              text: q.text,
-              position: qIndex + 1,
-              options: {
-                create: q.options.map((opt, optIndex) => ({
-                  text: opt.text,
-                  isCorrect: opt.isCorrect,
-                  position: optIndex + 1,
-                })),
-              },
-            })),
+            create: quizQuestionWrites(validation.data, existingQuestions),
           },
         },
       });

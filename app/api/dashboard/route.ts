@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { unstable_rethrow } from 'next/navigation';
 import prisma from '@/lib/prisma';
+import { isExpired } from '@/lib/quiz-attempt';
+import { scorePercentage } from '@/lib/quiz-marking';
 import { getSession } from '@/lib/auth-server';
 
 
@@ -29,7 +31,7 @@ export async function GET(request: NextRequest) {
     ] = await Promise.all([
       prisma.quiz.count({ where: { isPublished: true } }),
       prisma.quiz.count({ where: { creatorId: userId } }),
-      prisma.quizAttempt.count({ where: { userId } }),
+      prisma.quizAttempt.count({ where: { userId, status: 'COMPLETED' } }),
       prisma.quiz.findMany({
         where: { isPublished: true },
         orderBy: { createdAt: 'desc' },
@@ -56,12 +58,17 @@ export async function GET(request: NextRequest) {
       }),
       prisma.quizAttempt.findMany({
         where: { userId },
-        orderBy: { completedAt: 'desc' },
+        orderBy: { startedAt: 'desc' },
         take: 5,
         select: {
           id: true,
           status: true,
           score: true,
+          finalScore: true,
+          maximumMarks: true,
+          quizId: true,
+          startedAt: true,
+          expiresAt: true,
           totalQuestions: true,
           completedAt: true,
           quiz: {
@@ -73,6 +80,7 @@ export async function GET(request: NextRequest) {
       }),
     ]);
 
+    const now = new Date();
     return NextResponse.json({
       stats: {
         totalPublishedQuizzes: publishedCount,
@@ -80,7 +88,14 @@ export async function GET(request: NextRequest) {
         attemptsCompleted: userAttemptsCount,
       },
       recentlyPublished,
-      recentAttempts,
+      recentAttempts: recentAttempts.map(({ score, finalScore, maximumMarks, expiresAt, ...attempt }) => ({
+        ...attempt,
+        status: attempt.status === 'IN_PROGRESS' && isExpired(expiresAt, now) ? 'EXPIRED' : attempt.status,
+        correctAnswers: score,
+        score: Number(finalScore ?? score),
+        maximumMarks: Number(maximumMarks ?? attempt.totalQuestions),
+        percentage: scorePercentage(finalScore ?? score, maximumMarks ?? attempt.totalQuestions),
+      })),
     });
   } catch (error) {
     unstable_rethrow(error);

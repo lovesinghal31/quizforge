@@ -16,6 +16,8 @@ const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
 export interface QuestionData {
   id: string;
   text: string;
+  positiveMarks: string;
+  negativeMarks: string;
   options: Array<{
     id: string;
     text: string;
@@ -28,7 +30,9 @@ interface QuizRunnerProps {
     title: string;
     category: string;
     difficulty: string;
-    timeLimitSeconds: number;
+    expiresAt: string;
+    attemptId: string;
+    maximumMarks: string;
   };
   questions: QuestionData[];
 }
@@ -37,6 +41,8 @@ export function QuizRunner({ quiz, questions }: QuizRunnerProps) {
   const [currentIndex, setCurrentIndex] = React.useState(0);
   const [answers, setAnswers] = React.useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = React.useState(false);
+  const submitting = React.useRef(false);
+  const [expired, setExpired] = React.useState(false);
   const [result, setResult] = React.useState<QuizResult | null>(null);
 
   const currentQuestion = questions[currentIndex];
@@ -54,30 +60,33 @@ export function QuizRunner({ quiz, questions }: QuizRunnerProps) {
 
   // Submit all answers to the server
   const handleSubmit = async () => {
-    if (isSubmitting) return;
+    if (submitting.current || expired) return;
+    submitting.current = true;
     setIsSubmitting(true);
 
     try {
       const res = await fetch(`/api/quizzes/${quiz.id}/submit`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ answers }),
+        body: JSON.stringify({ attemptId: quiz.attemptId, answers }),
       });
 
       const data = await res.json();
 
       if (!res.ok || data.error) {
+        if (res.status === 409) setExpired(true);
         toast.add({
           title: 'Submission error',
           description: data.error || 'Failed to submit quiz.',
           type: 'error',
         });
+        submitting.current = false;
         setIsSubmitting(false);
       } else if (data.result) {
         setResult(data.result);
         toast.add({
           title: 'Quiz submitted!',
-          description: `You scored ${data.result.score} out of ${data.result.totalQuestions}.`,
+          description: `You scored ${data.result.score} out of ${data.result.maximumMarks}.`,
           type: 'success',
         });
       }
@@ -87,9 +96,14 @@ export function QuizRunner({ quiz, questions }: QuizRunnerProps) {
         description: 'Failed to submit quiz. Please try again.',
         type: 'error',
       });
+      submitting.current = false;
       setIsSubmitting(false);
     }
   };
+
+  if (expired) {
+    return <p role="alert" className="mx-auto max-w-3xl p-6 text-destructive">This attempt expired. Return to the quiz details to try again.</p>;
+  }
 
   // If results are available, show the result card
   if (result) {
@@ -114,14 +128,14 @@ export function QuizRunner({ quiz, questions }: QuizRunnerProps) {
           </h1>
           <p className="text-xs text-muted-foreground">
             Question <span className="font-semibold text-foreground">{currentIndex + 1}</span> of{' '}
-            <span className="font-semibold text-foreground">{totalQuestions}</span>
+            <span className="font-semibold text-foreground">{totalQuestions}</span> · {quiz.maximumMarks} maximum marks
           </p>
         </div>
 
         {/* Countdown Timer */}
         <div className="self-start sm:self-auto">
           <QuizTimer
-            seconds={quiz.timeLimitSeconds}
+            deadline={quiz.expiresAt}
             onTimeUp={handleSubmit}
             className="text-sm px-4 py-1.5"
           />
@@ -152,6 +166,16 @@ export function QuizRunner({ quiz, questions }: QuizRunnerProps) {
             {currentQuestion.text}
           </p>
 
+          <p className="text-sm text-muted-foreground">
+            Correct +{currentQuestion.positiveMarks} · Incorrect {Number(currentQuestion.negativeMarks) > 0 ? `−${currentQuestion.negativeMarks}` : '0'} · Unanswered 0
+          </p>
+          {answers[currentQuestion.id] && (
+            <Button variant="ghost" size="sm" disabled={isSubmitting} onClick={() => setAnswers((previous) => {
+              const next = { ...previous };
+              delete next[currentQuestion.id];
+              return next;
+            })}>Clear answer</Button>
+          )}
           {/* 4 Answer Options */}
           <RadioGroup
             value={answers[currentQuestion.id] || ''}

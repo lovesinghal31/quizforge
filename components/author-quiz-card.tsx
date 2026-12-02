@@ -75,13 +75,14 @@ export function AuthorQuizCard({ quiz, onDeleted }: AuthorQuizCardProps) {
         </CardContent>
       </div>
 
-      <CardFooter className="flex items-center justify-between gap-2 border-t pt-3">
+      <CardFooter className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
         <Link href={`/quizzes/${quiz.id}`} className="text-xs text-muted-foreground hover:text-primary flex items-center gap-1">
           <span>View Quiz</span>
           <ExternalLinkIcon className="size-3" />
         </Link>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button variant="outline" size="sm" render={<Link href={`/dashboard/my-quizzes/${quiz.id}/analytics`} />}>Analytics</Button>
           <Link href={`/dashboard/my-quizzes/${quiz.id}/edit`}>
             <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs">
               <EditIcon className="size-3.5" />

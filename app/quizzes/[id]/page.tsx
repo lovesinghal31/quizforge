@@ -28,6 +28,9 @@ interface QuizDetailData {
   category: string;
   difficulty: 'EASY' | 'MEDIUM' | 'HARD';
   timeLimitSeconds: number;
+  maximumMarks: string;
+  isPublished: boolean;
+  markingMode: 'DEFAULT' | 'UNIFORM' | 'CUSTOM';
   creator: {
     id: string;
     name: string;
@@ -35,6 +38,8 @@ interface QuizDetailData {
   questions: Array<{
     id: string;
     text: string;
+    positiveMarks: string;
+    negativeMarks: string;
     options: Array<{
       id: string;
       text: string;
@@ -198,7 +203,10 @@ function QuizDetailContent() {
 
           {/* Action Area */}
           <div className="mt-8 flex flex-col sm:flex-row gap-3">
-            <StartQuizButton quizId={quiz.id} isAuthenticated={isAuthenticated} />
+            {quiz.isPublished && <StartQuizButton quizId={quiz.id} isAuthenticated={isAuthenticated} />}
+            {session?.user.id === quiz.creator.id && (
+              <Button variant="outline" size="lg" render={<Link href={`/dashboard/my-quizzes/${quiz.id}/analytics`} />}>Analytics</Button>
+            )}
             <Link href="/quizzes">
               <Button variant="outline" size="lg" className="h-11 px-6 w-full sm:w-auto">
                 Browse more quizzes
@@ -224,7 +232,15 @@ function QuizDetailContent() {
                 <span className="font-semibold text-foreground">{quiz.questions.length} multiple-choice questions</span> with four options each. Exactly one option is correct.
               </li>
               <li>
-                <strong className="text-foreground">Free Navigation:</strong> You can navigate between questions in any order using the <span className="font-semibold text-foreground">Previous</span> and <span className="font-semibold text-foreground">Next</span> buttons, or jump directly via the question navigator.
+                <strong className="text-foreground">Marking:</strong> This quiz is worth {quiz.maximumMarks} marks.
+                {' '}{quiz.markingMode === 'CUSTOM' ? 'Correct marks and any incorrect deductions are listed on each question.'
+                  : `Each correct answer earns ${quiz.questions[0]?.positiveMarks ?? '1'} marks. Each incorrect answer ${Number(quiz.questions[0]?.negativeMarks) > 0
+                    ? `deducts ${quiz.questions[0].negativeMarks} marks.` : 'earns 0 marks.'}`}
+                {' '}Unanswered questions earn 0 marks.
+                {quiz.questions.some((question) => Number(question.negativeMarks) > 0) && ' Deductions can bring your final score below zero.'}
+              </li>
+              <li>
+                <strong className="text-foreground">Free Navigation:</strong> You can navigate between questions in any order using the <span className="font-semibold text-foreground">Previous</span> and <span className="font-semibold text-foreground">Next</span> buttons.
               </li>
               <li>
                 <strong className="text-foreground">Answer Review:</strong> The interface tracks answered and unanswered questions in real time so you can review your progress before submitting.

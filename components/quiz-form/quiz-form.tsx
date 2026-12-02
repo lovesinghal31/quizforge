@@ -7,6 +7,10 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
+import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
+import { SelectGroup } from '@/components/ui/select';
+import { quizFormSchema, type MarkingMode } from '@/lib/validations/quiz';
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import {
@@ -18,7 +22,7 @@ import {
 } from '@/components/ui/select';
 import { DeleteQuizDialog } from './delete-quiz-dialog';
 import { toast } from '@/components/ui/toast';
-import { ArrowLeftIcon, PlusIcon, Trash2Icon, Loader2Icon, SparklesIcon } from 'lucide-react';
+import { ArrowLeftIcon, PlusIcon, Trash2Icon, Loader2Icon } from 'lucide-react';
 
 const CATEGORIES = [
   'Programming',
@@ -40,9 +44,12 @@ export interface QuizInitialData {
   difficulty: 'EASY' | 'MEDIUM' | 'HARD';
   timeLimitMinutes: number;
   isPublished?: boolean;
+  markingMode?: MarkingMode;
   questions: Array<{
     id?: string;
     text: string;
+    positiveMarks?: string;
+    negativeMarks?: string;
     options: Array<{
       id?: string;
       text: string;
@@ -52,6 +59,9 @@ export interface QuizInitialData {
 }
 
 interface QuestionState {
+  id?: string;
+  positiveMarks: string;
+  negativeMarks: string;
   text: string;
   options: string[];
   correctIndex: number;
@@ -76,19 +86,30 @@ export function QuizForm({ initialData, isEditing = false }: QuizFormProps) {
     initialData?.timeLimitMinutes || 10
   );
 
+  const [markingMode, setMarkingMode] = React.useState<MarkingMode>(initialData?.markingMode ?? 'DEFAULT');
+  const [positiveMarks, setPositiveMarks] = React.useState(initialData?.questions[0]?.positiveMarks ?? '1');
+  const [negativeMarks, setNegativeMarks] = React.useState(initialData?.questions[0]?.negativeMarks ?? '0');
+  const [negativeMarking, setNegativeMarking] = React.useState(
+    initialData?.questions.some((question) => Number(question.negativeMarks) > 0) ?? false
+  );
+  const [markingError, setMarkingError] = React.useState('');
+
   // Questions state
   const [questions, setQuestions] = React.useState<QuestionState[]>(() => {
     if (initialData?.questions && initialData.questions.length > 0) {
       return initialData.questions.map((q) => {
         const correctIdx = q.options.findIndex((opt) => opt.isCorrect);
         return {
+          id: q.id,
+          positiveMarks: q.positiveMarks ?? '1',
+          negativeMarks: q.negativeMarks ?? '0',
           text: q.text,
           options: q.options.map((opt) => opt.text),
           correctIndex: correctIdx >= 0 ? correctIdx : 0,
         };
       });
     }
-    return [{ text: '', options: ['', '', '', ''], correctIndex: 0 }];
+    return [{ text: '', options: ['', '', '', ''], correctIndex: 0, positiveMarks: '1', negativeMarks: '0' }];
   });
 
   const [isSubmitting, setIsSubmitting] = React.useState(false);
@@ -97,7 +118,7 @@ export function QuizForm({ initialData, isEditing = false }: QuizFormProps) {
   const addQuestion = () => {
     setQuestions((prev) => [
       ...prev,
-      { text: '', options: ['', '', '', ''], correctIndex: 0 },
+      { text: '', options: ['', '', '', ''], correctIndex: 0, positiveMarks, negativeMarks },
     ]);
   };
 
@@ -172,15 +193,21 @@ export function QuizForm({ initialData, isEditing = false }: QuizFormProps) {
       }
     }
 
-    setIsSubmitting(true);
-
+    setMarkingError('');
     const payload = {
       title: title.trim(),
       description: description.trim(),
       category,
       difficulty,
       timeLimitMinutes: Number(timeLimitMinutes),
+      markingMode,
+      negativeMarking: markingMode !== 'DEFAULT' && negativeMarking,
+      positiveMarks: markingMode === 'UNIFORM' ? positiveMarks : undefined,
+      negativeMarks: markingMode === 'UNIFORM' && negativeMarking ? negativeMarks : undefined,
       questions: questions.map((q) => ({
+        id: q.id,
+        positiveMarks: markingMode === 'CUSTOM' ? q.positiveMarks : undefined,
+        negativeMarks: markingMode === 'CUSTOM' && negativeMarking ? q.negativeMarks : undefined,
         text: q.text.trim(),
         options: q.options.map((optText, optIdx) => ({
           text: optText.trim(),
@@ -189,6 +216,18 @@ export function QuizForm({ initialData, isEditing = false }: QuizFormProps) {
       })),
     };
 
+    const validation = quizFormSchema.safeParse(payload);
+    if (!validation.success) {
+      const issue = validation.error.issues[0];
+      const message = issue.path[0] === 'questions'
+        ? `Question ${Number(issue.path[1]) + 1}. ${issue.message}`
+        : issue.message;
+      if (issue.path.some((part) => part === 'positiveMarks' || part === 'negativeMarks')) setMarkingError(message);
+      toast.add({ title: 'Check quiz settings', description: message, type: 'error' });
+      return;
+    }
+
+    setIsSubmitting(true);
     try {
       const endpoint = isEditing && initialData?.id ? `/api/quizzes/${initialData.id}` : '/api/quizzes';
       const method = isEditing && initialData?.id ? 'PUT' : 'POST';
@@ -240,6 +279,9 @@ export function QuizForm({ initialData, isEditing = false }: QuizFormProps) {
         </div>
 
         <div className="flex items-center gap-3">
+          {isEditing && initialData?.id && (
+            <Button variant="outline" render={<Link href={`/dashboard/my-quizzes/${initialData.id}/analytics`} />}>Analytics</Button>
+          )}
           {isEditing && initialData?.id && (
             <DeleteQuizDialog
               quizId={initialData.id}
@@ -346,6 +388,54 @@ export function QuizForm({ initialData, isEditing = false }: QuizFormProps) {
         </CardContent>
       </Card>
 
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg">Marking scheme</CardTitle>
+          <CardDescription>Unanswered questions earn 0 marks. Deductions can bring the total below zero.</CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor="marking-mode">Marking mode</FieldLabel>
+              <Select items={{ DEFAULT: 'Default', UNIFORM: 'Uniform', CUSTOM: 'Custom' }}
+                value={markingMode} onValueChange={(value) => value && setMarkingMode(value)}>
+                <SelectTrigger id="marking-mode"><SelectValue /></SelectTrigger>
+                <SelectContent><SelectGroup>
+                  <SelectItem value="DEFAULT">Default</SelectItem>
+                  <SelectItem value="UNIFORM">Uniform</SelectItem>
+                  <SelectItem value="CUSTOM">Custom</SelectItem>
+                </SelectGroup></SelectContent>
+              </Select>
+            </Field>
+            {markingMode !== 'DEFAULT' && (
+              <Field orientation="horizontal">
+                <Switch id="negative-marking" aria-labelledby="negative-marking-label" checked={negativeMarking} onCheckedChange={setNegativeMarking} />
+                <FieldLabel id="negative-marking-label" htmlFor="negative-marking">Enable negative marking</FieldLabel>
+              </Field>
+            )}
+            {markingMode !== 'DEFAULT' && (
+              <MarkInputs prefix="scheme" positive={positiveMarks} negative={negativeMarks} enabled={negativeMarking}
+                onPositive={setPositiveMarks} onNegative={setNegativeMarks} />
+            )}
+          </FieldGroup>
+          {markingMode === 'CUSTOM' && (
+            <Button type="button" variant="outline" className="self-start" onClick={() => setQuestions((current) =>
+              current.map((question) => ({ ...question, positiveMarks, negativeMarks }))
+            )}>Apply these marks to all questions</Button>
+          )}
+          <div className="rounded-lg border bg-muted/30 p-3 text-sm">
+            <p className="font-semibold">Maximum marks: {previewMaximum(questions.map((question) =>
+              markingMode === 'DEFAULT' ? '1' : markingMode === 'UNIFORM' ? positiveMarks : question.positiveMarks
+            ))}</p>
+            <p className="text-muted-foreground">
+              {markingMode === 'CUSTOM' ? 'Marks and deductions are set on each question.'
+                : `Correct +${markingMode === 'DEFAULT' ? '1' : positiveMarks || '—'} · Incorrect ${markingMode === 'UNIFORM' && negativeMarking ? `−${negativeMarks || '—'}` : '0'} · Unanswered 0`}
+            </p>
+          </div>
+          {markingError && <p role="alert" className="text-sm text-destructive">{markingError}</p>}
+        </CardContent>
+      </Card>
+
       {/* Questions Section */}
       <div className="space-y-6">
         <div className="flex items-center justify-between">
@@ -387,6 +477,13 @@ export function QuizForm({ initialData, isEditing = false }: QuizFormProps) {
                   required
                 />
               </div>
+
+              {markingMode === 'CUSTOM' && (
+                <MarkInputs prefix={`marks-${qIdx}`} positive={question.positiveMarks} negative={question.negativeMarks}
+                  enabled={negativeMarking}
+                  onPositive={(value) => setQuestions((current) => current.map((q, i) => i === qIdx ? { ...q, positiveMarks: value } : q))}
+                  onNegative={(value) => setQuestions((current) => current.map((q, i) => i === qIdx ? { ...q, negativeMarks: value } : q))} />
+              )}
 
               {/* 4 Options with Radio button to mark the correct one */}
               <div className="space-y-2 pt-2">
@@ -469,5 +566,33 @@ export function QuizForm({ initialData, isEditing = false }: QuizFormProps) {
         </Button>
       </div>
     </form>
+  );
+}
+
+function previewMaximum(marks: string[]) {
+  if (marks.some((value) => !/^\d{1,6}(\.\d{1,4})?$/.test(value) || Number(value) <= 0)) return '—';
+  const units = marks.reduce((total, value) => total + Math.round(Number(value) * 10000), 0);
+  return new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 }).format(units / 10000);
+}
+
+function MarkInputs({ prefix, positive, negative, enabled, onPositive, onNegative }: {
+  prefix: string;
+  positive: string;
+  negative: string;
+  enabled: boolean;
+  onPositive: (value: string) => void;
+  onNegative: (value: string) => void;
+}) {
+  return (
+    <FieldGroup className="grid gap-3 sm:grid-cols-2">
+      <Field>
+        <FieldLabel htmlFor={`${prefix}-positive`}>Correct answer marks</FieldLabel>
+        <Input id={`${prefix}-positive`} inputMode="decimal" value={positive} onChange={(event) => onPositive(event.target.value)} />
+      </Field>
+      {enabled && <Field>
+        <FieldLabel htmlFor={`${prefix}-negative`}>Incorrect answer deduction</FieldLabel>
+        <Input id={`${prefix}-negative`} inputMode="decimal" value={negative} onChange={(event) => onNegative(event.target.value)} />
+      </Field>}
+    </FieldGroup>
   );
 }

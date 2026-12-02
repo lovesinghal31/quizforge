@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { unstable_rethrow } from 'next/navigation';
 import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/auth-server';
+import { quizQuestionWrites } from '@/lib/quiz-marking';
 import { quizFormSchema } from '@/lib/validations/quiz';
 
 
@@ -133,7 +134,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
     const validation = quizFormSchema.safeParse(body);
     if (!validation.success) {
       return NextResponse.json(
@@ -142,7 +143,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { title, description, category, difficulty, timeLimitMinutes, questions } = validation.data;
+    const { title, description, category, difficulty, timeLimitMinutes, markingMode } = validation.data;
 
     const createdQuiz = await prisma.quiz.create({
       data: {
@@ -151,20 +152,11 @@ export async function POST(request: NextRequest) {
         category,
         difficulty,
         timeLimitSeconds: timeLimitMinutes * 60,
+        markingMode,
         isPublished: true,
         creatorId: session.user.id,
         questions: {
-          create: questions.map((q, qIndex) => ({
-            text: q.text,
-            position: qIndex + 1,
-            options: {
-              create: q.options.map((opt, optIndex) => ({
-                text: opt.text,
-                isCorrect: opt.isCorrect,
-                position: optIndex + 1,
-              })),
-            },
-          })),
+          create: quizQuestionWrites(validation.data),
         },
       },
     });

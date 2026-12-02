@@ -12,38 +12,25 @@ interface QuizTimerProps {
 }
 
 export function QuizTimer({ seconds = 600, deadline, onTimeUp, className }: QuizTimerProps) {
-  const [timeLeft, setTimeLeft] = React.useState<number>(() => {
-    if (deadline) {
-      return Math.max(0, Math.floor((new Date(deadline).getTime() - Date.now()) / 1000));
-    }
-    return seconds;
-  });
-
-  const timeUpRef = React.useRef(false);
+  const [end] = React.useState(() => deadline ? new Date(deadline).getTime() : Date.now() + seconds * 1000);
+  const [timeLeft, setTimeLeft] = React.useState(() => Math.max(0, Math.ceil((end - Date.now()) / 1000)));
+  const onTimeUpRef = React.useRef(onTimeUp);
 
   React.useEffect(() => {
-    if (timeLeft <= 0 && !timeUpRef.current) {
-      timeUpRef.current = true;
-      onTimeUp();
-      return;
-    }
+    onTimeUpRef.current = onTimeUp;
+  }, [onTimeUp]);
 
+  React.useEffect(() => {
     const timer = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          if (!timeUpRef.current) {
-            timeUpRef.current = true;
-            onTimeUp();
-          }
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-
+      const remaining = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+      setTimeLeft(remaining);
+      if (remaining === 0) {
+        clearInterval(timer);
+        onTimeUpRef.current();
+      }
+    }, 250);
     return () => clearInterval(timer);
-  }, [onTimeUp, timeLeft]);
+  }, [end]);
 
   const formatTime = (secs: number) => {
     const m = Math.floor(secs / 60);

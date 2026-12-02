@@ -15,6 +15,12 @@ enum Difficulty {
   HARD
 }
 
+enum MarkingMode {
+  DEFAULT
+  UNIFORM
+  CUSTOM
+}
+
 enum AttemptStatus {
   IN_PROGRESS
   COMPLETED
@@ -93,6 +99,7 @@ model Quiz {
   category         String
   difficulty       Difficulty    @default(MEDIUM)
   timeLimitSeconds Int           @default(600)
+  markingMode      MarkingMode   @default(DEFAULT)
   isPublished      Boolean       @default(false)
   creatorId        String
   creator          User          @relation(fields: [creatorId], references: [id], onDelete: Cascade)
@@ -107,29 +114,29 @@ model Quiz {
 }
 
 model Question {
-  id          String          @id @default(uuid())
-  text        String          @db.Text
-  explanation String?         @db.Text
-  position    Int
-  quizId      String
-  quiz        Quiz            @relation(fields: [quizId], references: [id], onDelete: Cascade)
-  options     Option[]
-  answers     AttemptAnswer[]
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
+  id            String   @id @default(uuid())
+  text          String   @db.Text
+  explanation   String?  @db.Text
+  position      Int
+  quizId        String
+  quiz          Quiz     @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  options       Option[]
+  positiveMarks Decimal  @default(1) @db.Decimal(10, 4)
+  negativeMarks Decimal  @default(0) @db.Decimal(10, 4)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
   @@unique([quizId, position])
   @@map("questions")
 }
 
 model Option {
-  id         String          @id @default(uuid())
-  text       String          @db.Text
-  isCorrect  Boolean         @default(false)
+  id         String   @id @default(uuid())
+  text       String   @db.Text
+  isCorrect  Boolean  @default(false)
   position   Int
   questionId String
-  question   Question        @relation(fields: [questionId], references: [id], onDelete: Cascade)
-  selectedIn AttemptAnswer[] @relation("SelectedOption")
+  question   Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
 
   @@unique([questionId, position])
   @@map("options")
@@ -138,7 +145,12 @@ model Option {
 model QuizAttempt {
   id              String          @id @default(uuid())
   status          AttemptStatus   @default(IN_PROGRESS)
+  /// Number of correct answers. Historical default-marking attempts stored the same value as their score.
   score           Int             @default(0)
+  finalScore      Decimal?        @db.Decimal(18, 4)
+  maximumMarks    Decimal?        @db.Decimal(18, 4)
+  snapshot        Json?
+  expiresAt       DateTime?
   totalQuestions  Int
   durationSeconds Int?
   startedAt       DateTime        @default(now())
@@ -151,6 +163,7 @@ model QuizAttempt {
 
   @@index([userId, startedAt])
   @@index([quizId, completedAt])
+  @@index([quizId, startedAt])
   @@map("quiz_attempts")
 }
 
@@ -159,10 +172,10 @@ model AttemptAnswer {
   isCorrect        Boolean     @default(false)
   attemptId        String
   attempt          QuizAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  /// Question ID from the attempt snapshot. The live question can be edited or removed.
   questionId       String
-  question         Question    @relation(fields: [questionId], references: [id], onDelete: Restrict)
+  marksAwarded     Decimal     @default(0) @db.Decimal(10, 4)
   selectedOptionId String?
-  selectedOption   Option?     @relation("SelectedOption", fields: [selectedOptionId], references: [id], onDelete: Restrict)
 
   @@unique([attemptId, questionId])
   @@index([questionId])

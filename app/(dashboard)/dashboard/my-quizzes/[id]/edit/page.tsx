@@ -15,9 +15,12 @@ interface FetchedQuiz {
   difficulty: 'EASY' | 'MEDIUM' | 'HARD';
   timeLimitSeconds: number;
   isPublished: boolean;
+  markingMode: QuizInitialData['markingMode'];
   questions: Array<{
     id: string;
     text: string;
+    positiveMarks: string;
+    negativeMarks: string;
     options: Array<{
       id: string;
       text: string;
@@ -69,9 +72,12 @@ function EditQuizContent() {
           difficulty: quiz.difficulty,
           timeLimitMinutes: Math.max(1, Math.round(quiz.timeLimitSeconds / 60)),
           isPublished: quiz.isPublished,
+          markingMode: quiz.markingMode,
           questions: quiz.questions.map((q) => ({
             id: q.id,
             text: q.text,
+            positiveMarks: q.positiveMarks,
+            negativeMarks: q.negativeMarks,
             options: q.options.map((opt) => ({
               id: opt.id,
               text: opt.text,

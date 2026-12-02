@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { authClient } from '@/lib/auth-client';
 import { QuizRunner, type QuestionData } from '@/components/quiz-runner/quiz-runner';
@@ -14,7 +14,9 @@ interface QuizTakeData {
   title: string;
   category: string;
   difficulty: string;
-  timeLimitSeconds: number;
+  attemptId: string;
+  expiresAt: string;
+  maximumMarks: string;
   questions: QuestionData[];
 }
 
@@ -24,6 +26,7 @@ function QuizTakeContent() {
   const id = params?.id as string;
   const { data: session, isPending: isSessionPending } = authClient.useSession();
 
+  const start = useRef<{ quizId: string; attemptId: string } | null>(null);
   const [quiz, setQuiz] = useState<QuizTakeData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -38,19 +41,28 @@ function QuizTakeContent() {
 
     if (!id) return;
 
+    if (start.current?.quizId !== id) start.current = { quizId: id, attemptId: crypto.randomUUID() };
+    const { attemptId } = start.current;
+    const controller = new AbortController();
+
     async function loadQuizForTaking() {
       try {
         setIsLoading(true);
-        const res = await fetch(`/api/quizzes/${id}`);
+        const res = await fetch(`/api/quizzes/${id}/attempts`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ attemptId }),
+          signal: controller.signal,
+        });
+        const data = await res.json();
         if (res.status === 404) {
           setError('Quiz not found or not published.');
           return;
         }
         if (!res.ok) {
-          throw new Error('Failed to load quiz assessment.');
+          throw new Error(data.error || 'Failed to load quiz assessment.');
         }
 
-        const data = await res.json();
         if (!data.quiz || data.quiz.questions.length === 0) {
           setError('This quiz has no questions available.');
           return;
@@ -58,13 +70,14 @@ function QuizTakeContent() {
 
         setQuiz(data.quiz);
       } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : 'Error loading quiz.');
+        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Error loading quiz.');
       } finally {
-        setIsLoading(false);
+        if (!controller.signal.aborted) setIsLoading(false);
       }
     }
 
     loadQuizForTaking();
+    return () => controller.abort();
   }, [id, session, isSessionPending, router]);
 
   if (isSessionPending || isLoading) {
@@ -99,7 +112,7 @@ function QuizTakeContent() {
 
   return (
     <main className="flex-1 py-4 sm:py-8">
-      <QuizRunner quiz={quiz} questions={quiz.questions} />
+      <QuizRunner key={quiz.attemptId} quiz={quiz} questions={quiz.questions} />
     </main>
   );
 }

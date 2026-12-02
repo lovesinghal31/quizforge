@@ -1,4 +1,5 @@
 import { headers } from 'next/headers';
+import { unstable_rethrow } from 'next/navigation';
 import { auth } from '@/lib/auth';
 
 /**
@@ -12,7 +13,8 @@ export async function getSession(reqHeaders?: Headers) {
       headers: reqHeaders || (await headers()),
     });
     return session;
-  } catch {
+  } catch (error) {
+    unstable_rethrow(error);
     return null;
   }
 }

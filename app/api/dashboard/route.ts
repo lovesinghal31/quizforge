@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { unstable_rethrow } from 'next/navigation';
 import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/auth-server';
 
@@ -82,6 +83,7 @@ export async function GET(request: NextRequest) {
       recentAttempts,
     });
   } catch (error) {
+    unstable_rethrow(error);
     console.error('GET /api/dashboard error:', error);
     return NextResponse.json(
       { error: 'Failed to fetch dashboard data.' },

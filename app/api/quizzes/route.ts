@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { unstable_rethrow } from 'next/navigation';
 import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/auth-server';
 import { quizFormSchema } from '@/lib/validations/quiz';
@@ -109,6 +110,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({ quizzes, totalCount, categories });
   } catch (error) {
+    unstable_rethrow(error);
     console.error('GET /api/quizzes error:', error);
     return NextResponse.json(
       { error: 'Failed to fetch quizzes.' },
